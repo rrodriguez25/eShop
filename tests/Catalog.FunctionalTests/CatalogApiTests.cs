@@ -47,6 +47,25 @@ public sealed class CatalogApiTests : IClassFixture<CatalogApiFixture>
     }
 
     [Theory]
+    [InlineData(1.0, "/api/catalog/items?pageSize=-1")]
+    [InlineData(1.0, "/api/catalog/items?pageIndex=-1")]
+    [InlineData(2.0, "/api/catalog/items?pageSize=-1")]
+    [InlineData(2.0, "/api/catalog/items?pageIndex=-1")]
+    [InlineData(1.0, "/api/catalog/items/by/Wanderer?pageSize=-1")]
+    [InlineData(1.0, "/api/catalog/items/type/all/brand?pageIndex=-1")]
+    public async Task GetCatalogItemsRejectsNegativePagination(double version, string url)
+    {
+        var _httpClient = CreateHttpClient(new ApiVersion(version));
+
+        // Act
+        var response = await _httpClient.GetAsync(url, TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+    }
+
+    [Theory]
     [InlineData(1.0)]
     [InlineData(2.0)]
     public async Task UpdateCatalogItemWorksWithoutPriceUpdate(double version)
