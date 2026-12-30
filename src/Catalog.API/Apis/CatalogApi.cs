@@ -18,6 +18,11 @@ public static class CatalogApi
         var v1 = vApi.MapGroup("api/catalog").HasApiVersion(1, 0);
         var v2 = vApi.MapGroup("api/catalog").HasApiVersion(2, 0);
 
+        // Every paginated endpoint takes a PaginationRequest; refuse negative values before they reach the query.
+        api.AddEndpointFilter(ValidatePagination);
+        v1.AddEndpointFilter(ValidatePagination);
+        v2.AddEndpointFilter(ValidatePagination);
+
         // Routes for querying catalog items.
         v1.MapGet("/items", GetAllItemsV1)
             .WithName("ListItems")
@@ -117,6 +122,21 @@ public static class CatalogApi
             .WithDescription("Delete the specified catalog item");
 
         return app;
+    }
+
+    private static async ValueTask<object?> ValidatePagination(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
+    {
+        foreach (var argument in context.Arguments)
+        {
+            if (argument is PaginationRequest { PageSize: < 0 } or PaginationRequest { PageIndex: < 0 })
+            {
+                return TypedResults.BadRequest<ProblemDetails>(new (){
+                    Detail = "PageSize and PageIndex must not be negative"
+                });
+            }
+        }
+
+        return await next(context);
     }
 
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest, "application/problem+json")]
