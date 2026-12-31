@@ -6,7 +6,12 @@ using Asp.Versioning.Http;
 using eShop.Ordering.API.Application.Commands;
 using eShop.Ordering.API.Application.Models;
 using eShop.Ordering.API.Application.Queries;
+using eShop.Ordering.Domain.AggregatesModel.BuyerAggregate;
+using eShop.Ordering.Infrastructure;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
+using Address = eShop.Ordering.Domain.AggregatesModel.OrderAggregate.Address;
+using DomainOrder = eShop.Ordering.Domain.AggregatesModel.OrderAggregate.Order;
 
 namespace eShop.Ordering.FunctionalTests;
 
@@ -189,6 +194,51 @@ public sealed class OrderingApiTests : IClassFixture<OrderingApiFixture>
         Assert.Equal(payload.Items.Count(), responseData.OrderItems.Count());
         Assert.Equal(payload.Items.Sum(o => o.Quantity * o.UnitPrice), responseData.Total);
         AssertThatOrderItemsAreTheSameAsRequestPayloadItems(payload, responseData);
+    }
+
+    [Fact]
+    public async Task GetOrderOfAnotherBuyerIsNotFound()
+    {
+        // Arrange
+        var orderNumber = await PlaceOrderAsync(buyerId: Guid.NewGuid().ToString());
+
+        // Act
+        var response = await _httpClient.GetAsync($"api/orders/{orderNumber}", TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task GetOwnOrderWorks()
+    {
+        // Arrange
+        var orderNumber = await PlaceOrderAsync(buyerId: AutoAuthorizeMiddleware.IDENTITY_ID);
+
+        // Act
+        var response = await _httpClient.GetAsync($"api/orders/{orderNumber}", TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    // Stores an order for the given buyer and returns its number. It goes straight to the database:
+    // the read under test needs only the order and its buyer, not the events placing one publishes.
+    private async Task<int> PlaceOrderAsync(string buyerId)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        using var scope = _webApplicationFactory.Services.CreateScope();
+        var context = scope.ServiceProvider.GetRequiredService<OrderingContext>();
+
+        var buyer = await context.Buyers.SingleOrDefaultAsync(b => b.IdentityGuid == buyerId, cancellationToken)
+            ?? context.Buyers.Add(new Buyer(buyerId, "TestUser")).Entity;
+        await context.SaveChangesAsync(cancellationToken);
+
+        var order = new DomainOrder(buyerId, "TestUser", new Address("15703 NE 61st Ct", "Redmond", "WA", "U.S.", "98052"), "pm_test_123", buyer.Id);
+        order.AddOrderItem(12, "Test", 10, 0, null);
+        context.Orders.Add(order);
+        await context.SaveChangesAsync(cancellationToken);
+        return order.Id;
     }
 
     private CreateOrderDraftCommand FakeOrderDraftCommand()
